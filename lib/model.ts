@@ -589,6 +589,41 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   return null;
 }
 
+/** Every problem a board has, or an empty list when it is sound: fields, ranks, order, coverage, farm steps, and a re-derivation of each row's implied value from the snapshot. */
+export function validateBoard(board: BoardRow[], snapshot: Snapshot): string[] {
+  const problems: string[] = [];
+  const market = marketMultiple(snapshot);
+  const index = bySlug(snapshot.protocols);
+  const seen = new Set<string>();
+  for (const row of board) {
+    if (typeof row.slug !== 'string' || row.slug.length === 0) problems.push(`row ${row.rank}: no slug`);
+    if (typeof row.name !== 'string' || row.name.length === 0) problems.push(`${row.slug || row.rank}: no name`);
+    if (!Number.isFinite(row.tvl_usd) || row.tvl_usd <= 0) problems.push(`${row.slug}: TVL ${row.tvl_usd}`);
+    if (!Number.isSafeInteger(row.implied_value_usd) || row.implied_value_usd <= 0) problems.push(`${row.slug}: implied value ${row.implied_value_usd}`);
+    if (row.token_status !== 'pre-token') problems.push(`${row.slug}: token_status ${row.token_status}`);
+    if (seen.has(row.slug)) problems.push(`${row.slug}: listed twice`);
+    seen.add(row.slug);
+    const protocol = index.get(row.slug);
+    if (protocol === undefined) {
+      problems.push(`${row.slug}: not in the snapshot`);
+      continue;
+    }
+    const v = impliedValue(protocol, snapshot.as_of, market.multiple);
+    if (v.implied !== row.implied_value_usd) problems.push(`${row.slug}: implied value ${row.implied_value_usd} re-derives as ${v.implied}`);
+    if (row.farm_steps.length < 3 || row.farm_steps.length > 12) problems.push(`${row.slug}: ${row.farm_steps.length} farm steps`);
+    for (const step of row.farm_steps) {
+      if (step.length < 20 || step.length > 600) problems.push(`${row.slug}: a farm step of ${step.length} characters`);
+    }
+  }
+  for (let i = 0; i < board.length; i++) {
+    if (board[i]!.rank !== i + 1) problems.push(`rank ${i + 1} is ${board[i]!.rank}`);
+    if (i > 0 && board[i]!.implied_value_usd > board[i - 1]!.implied_value_usd) problems.push(`row ${i + 1} outranks row ${i} on implied value`);
+  }
+  const missing = snapshot.watchlist.filter((s) => !seen.has(s));
+  if (missing.length > 0) problems.push(`the board misses ${missing.length} watchlist slugs: ${missing.slice(0, 5).join(', ')}`);
+  return problems;
+}
+
 /** A compact data.js: the dashboard's whole dataset as one script, no fetch and no network. */
 export function dataScript(radar: RadarData): string {
   return `window.RADAR=${JSON.stringify(radar)};\n`;
